@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from extras.AFC import afc
-    from extras.AFC_lane import AFCLane
     from extras.AFC_utils import AFCGcmd
 
 if TYPE_CHECKING:
@@ -175,6 +174,10 @@ class afcPrep:
                             cur_lane.material = units[cur_lane.unit][cur_lane.name]['material']
                         if 'color' in units[cur_lane.unit][cur_lane.name]:
                             cur_lane.color = units[cur_lane.unit][cur_lane.name]['color']
+                        if 'multi_color_hexes' in units[cur_lane.unit][cur_lane.name]:
+                            cur_lane.multi_color = units[cur_lane.unit][cur_lane.name]['multi_color_hexes'] or []
+                        if 'color_mode' in units[cur_lane.unit][cur_lane.name]:
+                            cur_lane.color_mode = units[cur_lane.unit][cur_lane.name]['color_mode'] or ""
                         if 'filament_name' in units[cur_lane.unit][cur_lane.name]:
                             cur_lane.filament_name = units[cur_lane.unit][cur_lane.name]['filament_name']
                         if 'spool_vendor' in units[cur_lane.unit][cur_lane.name]:
@@ -228,6 +231,9 @@ class afcPrep:
                     if 'loaded_to_hub' in units[cur_lane.unit][cur_lane.name]: cur_lane.loaded_to_hub = units[cur_lane.unit][cur_lane.name]['loaded_to_hub']
                     if 'tool_loaded' in units[cur_lane.unit][cur_lane.name]: cur_lane.tool_loaded = units[cur_lane.unit][cur_lane.name]['tool_loaded']
                     if 'td1_data' in units[cur_lane.unit][cur_lane.name]: cur_lane.td1_data = units[cur_lane.unit][cur_lane.name]['td1_data']
+                    # Kept with a spool_id too: its Spoolman filament may have no orca_filament_id
+                    if 'filament_id' in units[cur_lane.unit][cur_lane.name]:
+                        cur_lane.filament_id = units[cur_lane.unit][cur_lane.name]['filament_id']
                     # Commenting out until there is better handling of this variable as it could cause someone to not be able to load their lane if klipper crashes
                     # if 'status' in units[cur_lane.unit][cur_lane.name]: cur_lane.status = units[cur_lane.unit][cur_lane.name]['status']
 
@@ -306,11 +312,7 @@ class afcPrep:
                                     "Please check your buffer switches or configuration.</span>".format(buffer_name))
 
         if self.afc.snapmaker_printer:
-            for extruder in self.afc.tools.values():
-                lane: AFCLane = extruder.lanes.get(extruder.lane_loaded, None)
-                if (lane
-                    and lane.tool_loaded):
-                    self.afc.spool.set_snapmaker_filament_params(lane)
+            self.afc.spool.snapmaker_sync_cb()
 
         # Verifying that user has macro positions set correctly for enabled park, cut, etc macros
         error_str = self.afc.verify_macro_positions()

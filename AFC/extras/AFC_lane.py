@@ -14,7 +14,7 @@ from datetime import datetime
 from enum import Enum
 from gcode import CommandError
 
-from typing import Optional, Union, TYPE_CHECKING
+from typing import List, Optional, Tuple, Union, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from configfile import ConfigWrapper
@@ -132,8 +132,10 @@ class AFCLane:
         self.spool_id: Optional[Union[int, str]] = None
         self.color: str         = ""
         self.multi_color: list  = []
+        self.color_mode: str    = ""
         self.spool_vendor: str  = ""
         self.filament_name: str = ""
+        self.filament_id: str   = ""
         self.weight: float      = 0.
         self.auto_switch_triggered: bool = False
         self._material: str     = None
@@ -1262,9 +1264,18 @@ class AFCLane:
 
     @property
     def load_state(self) -> bool:
-        if (self.hub_obj is not None
+        """
+        Whether the lane holds filament ready to load. On a virtual hub, or when the unit says
+        its lanes' load state follows staging, this is `loaded_to_hub`; otherwise it is the load
+        sensor.
+
+        :return bool: True when the lane is loaded
+        """
+        if ((self.hub_obj is not None
             and hasattr(self.hub_obj, 'is_virtual_pin')
-            and self.hub_obj.is_virtual_pin()):
+            and self.hub_obj.is_virtual_pin())
+            or (self.unit_obj is not None
+                and self.unit_obj.lane_load_state_follows_staging(self))):
             return self.loaded_to_hub
         else:
             return bool(self._load_state)
@@ -1630,6 +1641,28 @@ class AFCLane:
         if self.drive_stepper is not None:
             self.drive_stepper.update_rotation_distance( multiplier )
 
+    def reset_drive_stepper(self) -> Optional[float]:
+        """
+        Resets drive_stepper to its base rotation distance.
+
+        :return type: Rotation distance it had before the reset, or None if there's no drive_stepper
+        """
+        if self.drive_stepper is None:
+            return None
+        previous_rotation_distance = self.drive_stepper.get_current_rotation_distance()
+        self.drive_stepper.update_rotation_distance(1)
+        return previous_rotation_distance
+
+    def restore_drive_stepper(self, previous_rotation_distance: Optional[float]) -> None:
+        """
+        Restores drive_stepper to the rotation distance `reset_drive_stepper` saved.
+
+        :param previous_rotation_distance: Value `reset_drive_stepper` returned, or None
+        """
+        if (self.drive_stepper is not None
+            and previous_rotation_distance is not None):
+            self.drive_stepper.set_current_rotation_distance(previous_rotation_distance)
+
     def calculate_effective_diameter(self, weight_g, spool_width_mm=60):
 
         # Calculate the cross-sectional area of the filament
@@ -1879,6 +1912,29 @@ class AFCLane:
             return bool(fila_tool_start.runout_buttun_state)
         return self.extruder_obj.tool_start_state
 
+    def uses_standard_load(self) -> bool:
+        """
+        Whether this lane loads through `load_sequence`'s standard path, rather than a
+        `custom_load_cmd` or its unit's own `unit_load_lane`.
+
+        :return bool: True when the standard load path is used
+        """
+        return (not self.custom_load_cmd
+                and not hasattr(self.unit_obj, "unit_load_lane"))
+
+    def tool_stn_starts_at_tool_end(self) -> bool:
+        """
+        Whether a full load of this lane starts its `tool_stn` move where the `tool_end` stage
+        stops.
+
+        Only the standard load path steps to `tool_end`. A unit's own `unit_load_lane` counts
+        `tool_stn` from the toolhead sensor, and a `custom_load_cmd` replaces the load entirely.
+
+        :return bool: True when `tool_end` is configured and the standard load path is used
+        """
+        return (bool(self.extruder_obj.tool_end)
+                and self.uses_standard_load())
+
     def get_toolhead_endstop(self) -> str:
         """
         Helper method to lookup endstop type based on users config.
@@ -2049,6 +2105,7 @@ class AFCLane:
 
         scan_time = self.td1_data['scan_time'] if 'scan_time' in self.td1_data else ""
         td        = self.td1_data['td']        if 'td'        in self.td1_data else ""
+        colors, color_mode = self.lane_data_colors()
 
         for key in current_keys:
             lane_data = {
@@ -2056,9 +2113,12 @@ class AFCLane:
                 "key": key,
                 "value": {
                     "color"          : self.color,
+                    "colors"         : colors,
+                    "color_mode"     : color_mode,
                     "material"       : self.material,
                     "vendor_name"    : self.spool_vendor,
                     "name"           : self.filament_name,
+                    "filament_id"    : self.filament_id,
                     "bed_temp"       : self.bed_temp,
                     "nozzle_temp"    : self.extruder_temp,
                     "scan_time"      : scan_time,
@@ -2073,6 +2133,34 @@ class AFCLane:
             self.afc.moonraker.send_lane_data(lane_data)
 
         self._sent_lane_data_keys = current_keys
+
+    def lane_data_colors(self) -> Tuple[List[str], str]:
+        """
+        Returns the lane's colors for lane_data: every color in order as `#RRGGBB`, and
+        `solid` for one color, `gradient` (along the filament's length) or `coaxial`
+        (side by side, as in dual-color silk) for several. A lane without a color gives
+        an empty list and an empty mode.
+
+        :return tuple: (colors, color_mode) -- list of `#RRGGBB` strings and `solid`,
+                       `gradient`, `coaxial`, or `""` when the lane has no color.
+        """
+        if len(self.multi_color) > 1:
+            colors = [self._rgb_hex(c) for c in self.multi_color]
+            return colors, self.color_mode or "gradient"
+        if self.color and self.color != "#":
+            return [self._rgb_hex(self.color)], "solid"
+        return [], ""
+
+    @staticmethod
+    def _rgb_hex(color: str) -> str:
+        """
+        Returns a color as `#RRGGBB`: adds the leading `#` and drops the trailing alpha
+        of an eight-digit `RRGGBBAA` value, which Spoolman allows.
+        """
+        hex_value = color.replace('#', '')
+        if len(hex_value) == 8:
+            hex_value = hex_value[:6]
+        return f"#{hex_value}"
 
     def clear_lane_data(self):
         """
@@ -2092,9 +2180,12 @@ class AFCLane:
                 "key": key,
                 "value": {
                     "color"          : "",
+                    "colors"         : [],
+                    "color_mode"     : "",
                     "material"       : "",
                     "vendor_name"    : "",
                     "name"           : "",
+                    "filament_id"    : "",
                     "bed_temp"       : "",
                     "nozzle_temp"    : "",
                     "scan_time"      : "",
@@ -2565,8 +2656,11 @@ class AFCLane:
         response["color"]=self.color
         response["filament_name"] = self.filament_name
         response["spool_vendor"] = self.spool_vendor
+        response["multi_color_hexes"] = self.multi_color
+        response["color_mode"] = self.color_mode
+        response["filament_id"] = self.filament_id
+
         if not save_to_file:
-            response["multi_color_hexes"] = self.multi_color
             response["initial_weight"] = self.espooler.espooler_values.full_weight
 
         response["weight"]=self.weight

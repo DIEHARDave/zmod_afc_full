@@ -60,7 +60,7 @@ except: raise error(ERROR_STR.format(import_lib="AFC_utils", trace=traceback.for
 try: from extras.AFC_stats import AFCStats
 except: raise error(ERROR_STR.format(import_lib="AFC_stats", trace=traceback.format_exc()))
 
-AFC_VERSION="1.2.16"
+AFC_VERSION="1.3.0"
 
 # Class for holding different states so its clear what all valid states are
 class State(str, Enum):
@@ -202,6 +202,9 @@ class afc:
         self.disable_weight_check   = config.getboolean("disable_weight_check", False) # Set to True to disable weight check when loading filament into lane/toolhead
         self.disable_ooze_check     = config.getboolean("disable_ooze_check", True) # Disable ooze check for lanes being on the same extruder in M104/M109 commands
         self.disable_print_temp_check = config.getboolean("disable_print_temp_check", False) # Disables print temperature check when swapping lanes while printing
+        # Snapmaker-only: above MAX_UNATTENDED_MAPPING_CHANGES, prompt the user to pick a lane
+        # per T(n) instead of cancelling the print.
+        self.u1_outside_map_enable = config.getboolean("u1_outside_map_enable", False)
 
         # Auto spool switch settings
         self.auto_spool_switch: bool              = config.getboolean("auto_spool_switch", False)                    # Trigger spool switch based on remaining filament weight
@@ -682,7 +685,9 @@ class afc:
         """
         Print timer callback to check if printer is currently in a print. If printer is in a print,
         current filename is looked up and metadata is pulled from moonraker to get total filament change
-        count and per-tool temperatures.
+        count and per-tool temperatures. Also resyncs AFC's T(n) mapping from snapmaker's
+        print_task_config, which does nothing on non-snapmaker printers. This runs here rather than
+        off a print-start event so the printer has time to finish updating its own state first.
 
         Metadata is fetched asynchronously since this reactor timer runs while printing and shouldn't
         block on the HTTP round trip to moonraker. _finish_print_start runs once it's ready
@@ -702,6 +707,7 @@ class afc:
                                                         on_fetched=self._finish_print_start)
             else:
                 self._finish_print_start()
+            self.spool.resync_afc_mapping_from_extruder_map_table(gcmd="force_acquire")
 
         return self.reactor.NEVER
 
@@ -1013,26 +1019,29 @@ class afc:
         Run a gcode script, acquiring the gcode mutex only if not already held.
 
         :param script: gcode script to run
-        :param gcmd: command context the script is run through, or one of two
-            literals: `"callback"` for a true async context with no real
-            command (hardware/sensor callbacks, reactor timers, deferred
-            completion callbacks), or `"sub_command"` for an event handler
-            fired synchronously from inside another command's own gcode
-            context, which can't release the mutex until this call stack
-            returns to it
+        :param gcmd: command context the script is run through: a real gcmd, `"callback"` for a true
+            async context with no mutex held (hardware/sensor callbacks, reactor timers, deferred
+            completion callbacks), `"sub_command"` for an event handler fired synchronously from
+            inside another command's own gcode context (which can't release the mutex until this
+            call stack returns to it), or `"force_acquire"`, same as `"callback"` but always run
+            through `gcode.run_script()` regardless of Kalico's capabilities
         """
         if gcmd == "sub_command":
             # The caller guarantees the mutex is already held by its own
             # enclosing synchronous command context.
             self.gcode.run_script_from_command(script)
-        elif self._rsfc_accepts_gcmd:
-            # run_script_from_command() with no gcmd creates a legacy g-code
-            # context on new Kalico; a later recursive run_script call
-            # through that context hits the mutex error again.
-            if gcmd != "callback":
-                gcmd.run_script(script)
-            else:
+        elif (self._rsfc_accepts_gcmd
+              or gcmd == "force_acquire"):
+            # force_acquire always takes this branch, even on older Kalico/Klipper, since it must
+            # never fall back to run_script_from_command() below.
+            if (gcmd == "callback"
+                or gcmd == "force_acquire"):
+                # run_script_from_command() with no gcmd would create a legacy g-code context on new
+                # Kalico; a later recursive run_script call through that context hits the mutex
+                # error again.
                 self.gcode.run_script(script)
+            else:
+                gcmd.run_script(script)
         else:
             self.gcode.run_script_from_command(script)
 
@@ -1737,6 +1746,15 @@ class afc:
             # Exit early if no lane is provided.
             return False
 
+        # custom_load_cmd is opaque user gcode, so gear-only loading can't be honored. Reject
+        # it here, before any tool swap or unload of another lane moves filament.
+        if (load_to_gears
+            and cur_lane.custom_load_cmd):
+            error_str = (f"Lane {cur_lane.name}: custom load command does not support "
+                        "gear-only loading.")
+            self.error.AFC_error(error_str, pause=self.function.in_print(), gcmd=gcmd)
+            return False
+
         # Check if the bypass filament sensor is triggered; abort loading if filament is already present.
         if self._check_bypass(gcmd=gcmd): return False
 
@@ -1886,6 +1904,37 @@ class afc:
 
         return True
 
+    def load_to_tool_end(self, cur_lane: AFCLane, cur_extruder: AFCExtruder,
+                         tool_attempts: int=0, *, gcmd: AFCGcmd) -> bool:
+        """
+        Extrude in `short_move_dis` steps until the post extruder gear sensor (`tool_end`)
+        triggers. `tool_stn` is measured from where this stops.
+
+        :param cur_lane: Lane being loaded, synced to the extruder.
+        :param cur_extruder: Extruder whose `tool_end` sensor is checked between moves.
+        :param tool_attempts: Load attempts already used, counted toward the limit.
+        :param gcmd: command context passed through to the failure handler
+        :return bool: True once `tool_end` triggers, False if it never does
+        """
+        while not cur_extruder.tool_end_state:
+            tool_attempts += 1
+            self.move_e_pos(cur_lane.short_move_dis, cur_extruder.tool_load_speed, "Tool end",
+                            wait_tool=True)
+            if tool_attempts > 20:
+                message = ("filament failed to trigger post extruder gear toolhead sensor, "
+                           "CHECK FILAMENT PATH\n||=====||====||==>--||\nTRG   LOAD   HUB   TOOL")
+                message += ("\nTo resolve set lane loaded with "
+                            f"`SET_LANE_LOADED LANE={cur_lane.name}` macro.")
+                message += ("\nAlso might be a good idea to verify that post extruder gear "
+                            "toolhead sensor is working.")
+                if self.function.in_print():
+                    message += "\nOnce issue is resolved click resume to continue printing"
+                self.error.handle_lane_failure(cur_lane, message, gcmd=gcmd)
+                return False
+
+        self.afcDeltaTime.log_with_time("Filament loaded to post-sensor")
+        return True
+
     def load_sequence(self, cur_lane: AFCLane, cur_hub: afc_hub,
                       cur_extruder: AFCExtruder, load_to_gears: bool=False, *,
                       gcmd: AFCGcmd) -> bool:
@@ -1900,6 +1949,14 @@ class afc:
         :param gcmd: command context to run load macros through, if any
         :return bool: True when loading succeeds, otherwise False
         """
+        # Reject before the pre-load macro/temperature prep run
+        if (cur_lane.custom_load_cmd
+            and load_to_gears):
+            error_str = (f"Lane {cur_lane.name}: custom load command does not support "
+                         "gear-only loading.")
+            self.error.AFC_error(error_str, pause=self.function.in_print(), gcmd=gcmd)
+            return False
+
         if (self.park_pre_load
             and self.park_pre_load_cmd):
             self.run_script(self.park_pre_load_cmd, gcmd=gcmd)
@@ -1926,7 +1983,8 @@ class afc:
                 self.error.handle_lane_failure(cur_lane, message, gcmd=gcmd)
                 return False
         elif hasattr(cur_lane.unit_obj, "unit_load_lane"):
-            if not cur_lane.unit_obj.unit_load_lane(cur_lane, cur_extruder, gcmd=gcmd):
+            if not cur_lane.unit_obj.unit_load_lane(cur_lane, cur_extruder,
+                                                    load_to_gears=load_to_gears, gcmd=gcmd):
                 return False
         else:
             use_direct_dist = False
@@ -2064,21 +2122,9 @@ class afc:
                 self.save_vars()
                 return True
 
-            if cur_extruder.tool_end:
-                while not cur_extruder.tool_end_state:
-                    tool_attempts += 1
-                    self.move_e_pos(cur_lane.short_move_dis, cur_extruder.tool_load_speed,
-                                    "Tool end", wait_tool=True )
-                    if tool_attempts > 20:
-                        message = 'filament failed to trigger post extruder gear toolhead sensor, CHECK FILAMENT PATH\n||=====||====||==>--||\nTRG   LOAD   HUB   TOOL'
-                        message += '\nTo resolve set lane loaded with `SET_LANE_LOADED LANE={}` macro.'.format(cur_lane.name)
-                        message += '\nAlso might be a good idea to verify that post extruder gear toolhead sensor is working.'
-                        if self.function.in_print():
-                            message += '\nOnce issue is resolved click resume to continue printing'
-                        self.error.handle_lane_failure(cur_lane, message, gcmd=gcmd)
-                        return False
-
-                self.afcDeltaTime.log_with_time("Filament loaded to post-sensor")
+            if (cur_extruder.tool_end
+                and not self.load_to_tool_end(cur_lane, cur_extruder, tool_attempts, gcmd=gcmd)):
+                return False
 
             # Adjust tool position for loading.
             self.move_e_pos( cur_extruder.tool_stn, cur_extruder.tool_load_speed, "tool stn" )

@@ -31,6 +31,7 @@
 # config when mod_data/afc_unit.cfg exists, or nothing while the native screen
 # is on. When that file changes, Klipper restarts once to load it.
 
+import importlib
 import json
 import logging
 import os
@@ -53,6 +54,8 @@ class ZmodAfcFull:
         self.gcode = self.printer.lookup_object('gcode')
         self.name = config.get_name()
         self.restart = config.getboolean('restart_on_change', True)
+        self.ifs_port = config.get('ifs_port', None)
+        self._set_ifs_port(config)
         self.lang = 'en'
         self.zifs = self.color = self.zafc = self.sdcard = None
         self.orig_change = None
@@ -88,6 +91,29 @@ class ZmodAfcFull:
         self.changed = self._write_active(self._active_text())
         if self.loaded:
             self._patch_zmod(config)
+
+    def _set_ifs_port(self, config):
+        """ifs_port: point zmod_ifs at another serial port than the IFS socket
+        (/dev/ttyS4), e.g. a LaneTag Hub on USB. zmod_ifs reads its module-level
+        PORT each time its reader thread opens the port, and that thread starts at
+        klippy:ready and retries every second, so setting it here is early enough
+        and a USB device that shows up late is still found."""
+        if not self.ifs_port:
+            return
+        if not config.has_section('zmod_ifs'):
+            raise config.error("[%s]: ifs_port needs Zmod's [zmod_ifs] (AD5X only)" % self.name)
+        try:
+            mod = importlib.import_module('extras.zmod_ifs')
+        except Exception as e:
+            raise config.error("[%s]: ifs_port: can't load zmod_ifs: %s" % (self.name, e))
+        if not isinstance(getattr(mod, 'PORT', None), str):
+            raise config.error("[%s]: ifs_port: this Zmod's zmod_ifs has no PORT setting;"
+                               " remove ifs_port" % self.name)
+        if not os.path.exists(self.ifs_port):
+            logging.warning("zmod_afc_full: ifs_port %s does not exist yet; zmod_ifs keeps"
+                            " retrying", self.ifs_port)
+        logging.info("zmod_afc_full: zmod_ifs port %s -> %s", mod.PORT, self.ifs_port)
+        mod.PORT = self.ifs_port
 
     # ---- install-time work done at every start ------------------------------
 
@@ -148,7 +174,8 @@ class ZmodAfcFull:
         return 'ifs', "IFS"
 
     def _lanes(self):
-        """IFS Jacker: lanes 5..N. AFC_IFS saves the slot count it sees as afc_lanes."""
+        """IFS Jacker or LaneTag Hub (ifs_port): lanes 5..N. AFC_IFS saves the slot
+        count it sees (their channel_count) as afc_lanes."""
         try:
             n = int(self.variables.get('afc_lanes', 4))
         except (TypeError, ValueError):
@@ -160,7 +187,7 @@ class ZmodAfcFull:
                 jacker = any(l.startswith('[include plugins/ifs_jacker/') for l in f)
         except OSError:
             jacker = False
-        return n if jacker and n > 4 else 4
+        return n if (jacker or self.ifs_port) and n > 4 else 4
 
     def _active_text(self):
         head = ("# Written by zmod_afc_full.py at every Klipper start. Don't edit: put your\n"
@@ -173,7 +200,7 @@ class ZmodAfcFull:
         text = head + "[include %s]\n" % os.path.join(self.plugin_dir, 'ad5x_afc.cfg')
         n = self._lanes()
         if n > 4:
-            text += ("\n# IFS Jacker: slots 5-%d (afc_lanes = %d in variables.cfg)\n"
+            text += ("\n# IFS Jacker / LaneTag Hub: slots 5-%d (afc_lanes = %d in variables.cfg)\n"
                      "[zmod_ifs]\ncolor_limit: %d\n" % (n, n, n))
             for i in range(5, n + 1):
                 text += "\n[AFC_lane lane%d]\nunit: IFS:%d\nmap: T%d\n" % (i, i, i - 1)
@@ -261,7 +288,7 @@ class ZmodAfcFull:
 
     def get_status(self, eventtime):
         return {'mode': self.mode, 'reason': self.reason, 'loaded': self.loaded,
-                'restart_pending': self.changed}
+                'restart_pending': self.changed, 'ifs_port': self.ifs_port}
 
     # ---- the commands -------------------------------------------------------
 

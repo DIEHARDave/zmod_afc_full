@@ -66,8 +66,15 @@ To change an AFC option, add the same section with your option to
 `mod_data/user.cfg`. Yours wins, because `user.cfg` loads after plugins. The
 defaults are in [ad5x_afc.cfg](ad5x_afc.cfg).
 
-`[zmod_afc_full]` has one option, `restart_on_change` (default `True`). It
-restarts Klipper by itself when the AFC config has to change (see below).
+`[zmod_afc_full]` options (put them in `mod_data/user.cfg` under
+`[zmod_afc_full]`):
+
+- `restart_on_change` (default `True`): restarts Klipper by itself when the
+  AFC config has to change (see below).
+- `ifs_port` (default: Zmod's own, the IFS socket `/dev/ttyS4`): the serial
+  port Zmod talks to the IFS on. Set it to drive the IFS through a device on
+  USB, such as a [LaneTag Hub](#lanetag-hub-more-than-4-slots-over-usb), and
+  leave the IFS socket free.
 
 ## IFS Jacker (more than 4 slots)
 
@@ -80,6 +87,26 @@ slot (8, 12 or 16):
 3. After that, the AFC panel shows `lane5`–`lane8` (T4–T7).
 
 This was tested in an emulator with 2 IFS units, not on a real Jacker yet.
+
+## LaneTag Hub (more than 4 slots, over USB)
+
+[LaneTag Hub](https://github.com/DIEHARDave/lanetag-hub) joins two to four IFS
+units into one IFS with 8, 12 or 16 slots. Connected by USB, it leaves the
+printer's IFS socket free:
+
+1. Plug the hub into the printer's USB port and find its name:
+   `ls /dev/serial/by-id/`.
+2. In `mod_data/user.cfg`:
+
+   ```ini
+   [zmod_afc_full]
+   ifs_port: /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_...-if00
+   ```
+
+3. Restart Klipper. The lanes come as for the Jacker above: AFC.log asks for
+   one more restart, then `lane5`–`lane8` show up.
+
+Untested on hardware.
 
 ## Another AFC unit instead of the IFS (experimental)
 

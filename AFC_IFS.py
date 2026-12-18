@@ -322,6 +322,7 @@ class ZmodBackend(IFSBackend):
         self.seeded = False
         self.runout_tool: Optional[int] = None
         self.slot_count = 0
+        self.saw_channel_count = False
 
     def connect(self) -> None:
         """
@@ -477,8 +478,12 @@ class ZmodBackend(IFSBackend):
         which creates lane5-laneN for an IFS Jacker at the next boot, and say
         once when the IFS has more slots than AFC has lanes.
 
-        The count is the Jacker's `channel_count` from the IFS status, else
-        the slots zmod_color reports.
+        The count is the `channel_count` an IFS Jacker or LaneTag Hub reports
+        in the IFS status. A plain IFS reports none: it has 4 slots, at most.
+        zmod_color's slots can't be trusted above 4: zmod_afc_full sets its
+        color_limit from afc_lanes, so a saved 8 would keep itself at 8 after
+        the Jacker or Hub is gone. Once a channel_count was seen, a status
+        without one changes nothing, so the count doesn't flip between them.
 
         :param st: Current status
         """
@@ -487,8 +492,11 @@ class ZmodBackend(IFSBackend):
         match = re.search(r"channel_count:\s*(\d+)", getattr(ifs_data, "lastResponseRaw", "") or "")
         if match:
             count = int(match.group(1))
+            self.saw_channel_count = True
+        elif self.saw_channel_count:
+            return
         else:
-            count = len(st.get("slots") or {})
+            count = min(len(st.get("slots") or {}), 4)
         count = max(0, min(MAX_SLOTS, count))
         if (not count
             or count == self.slot_count):

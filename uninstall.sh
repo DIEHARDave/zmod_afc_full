@@ -25,4 +25,11 @@ do
 done
 
 rm -f "$MOD_DATA/AFC/zmod_afc_full_active.cfg"
+
+# AFC's T0.. lane records outlive it in Moonraker (screens and slicers keep
+# showing those lanes); Zmod's built-in AFC writes its own again
+# (Zmod's Python needs its own libraries, as in Zmod's klippernew.sh)
+LD_LIBRARY_PATH="/usr/prog/Python-3.8.2/lib:/usr/prog/openssl-1.0.2d/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "${PYTHON:-python3}" "$PLUGIN_DIR/clear_afc_lane_data.py" http://127.0.0.1:7125 \
+    || echo "Could not remove AFC's lane records from Moonraker (lane_data T<n> keys)"
 echo "Zmod AFC Full removed; Zmod's built-in AFC panel is back after the restart."

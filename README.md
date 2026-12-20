@@ -56,7 +56,8 @@ an update.
 DISABLE_PLUGIN name=zmod_afc_full
 ```
 
-After Klipper restarts, Zmod's built-in AFC panel is back. AFC's saved lane
+After Klipper restarts, Zmod's built-in AFC panel is back. AFC's lane records
+(T0, T1, ...) are removed from Moonraker's `lane_data`. AFC's saved lane
 state (`mod_data/AFC/AFC.var*`) is kept for a later reinstall. Turn
 `zmod_afcplus` back on if you used it: `ENABLE_PLUGIN name=zmod_afcplus`.
 

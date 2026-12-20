@@ -107,6 +107,15 @@ printer's IFS socket free:
 3. Restart Klipper. The lanes come as for the Jacker above: AFC.log asks for
    one more restart, then `lane5`–`lane8` show up.
 
+When the hub reports fewer slots (an IFS unplugged or switched off), its
+lanes leave Moonraker's `lane_data` at once and come back with the IFS. The
+lanes themselves stay: `afc_lanes` keeps its value. If the count stays lower
+for 5 minutes while the printer is idle, a prompt offers to save the new
+count and restart Klipper (`HUB_LANES UNIT=IFS COUNT=4` does the same;
+`HUB_LANES UNIT=IFS` shows the hub's lanes against AFC's). More slots are
+saved at once, as before. `lanes_prompt_delay: 0` in `[AFC_IFS IFS]` in
+`mod_data/user.cfg` turns the prompt off.
+
 Untested on hardware.
 
 ## Another AFC unit instead of the IFS (experimental)

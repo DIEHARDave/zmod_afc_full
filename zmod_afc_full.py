@@ -40,7 +40,7 @@ import sys
 ZMOD_AFC_COMMANDS = ('SET_COLOR', 'SET_MATERIAL', 'SET_MAP', 'SET_WEIGHT', 'CHANGE_TOOL',
                      'TOOL_UNLOAD', 'LANE_UNLOAD', 'AFC_RESET', 'RESET_FAILURE',
                      'AFC_CLEAR_MESSAGE', 'SET_SPOOL_ID')
-OWN_MODULES = ('AFC_IFS.py', 'AFC_FF.py')
+OWN_MODULES = ('AFC_IFS.py', 'AFC_FF.py', 'hub_lanes.py')
 ACTIVE_NAME = 'zmod_afc_full_active.cfg'
 MAX_LANES = 16
 # Where the full-AFC test branch of Zmod (DIEHARDave/z_ad5x feat/full-afc) kept AFC

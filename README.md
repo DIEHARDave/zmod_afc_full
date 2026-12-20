@@ -1,5 +1,7 @@
 # Zmod AFC Full
 
+> **Parts:** the printers, boards, readers and other gear that go with this project are listed at [projects.die-hard.net/gear](https://projects.die-hard.net/gear) (Amazon affiliate links).
+
 A [Zmod](https://github.com/ghzserg/zmod) plugin for the Flashforge AD5X. It
 swaps Zmod's built-in AFC panel emulation (`zmod_afc`) for the real
 [AFC-Klipper-Add-On](https://github.com/AFCProject/AFC-Klipper-Add-On), with

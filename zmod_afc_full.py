@@ -24,6 +24,9 @@
 #   AFC's T<n>; ANALOG_PRUTOK (head-sensor runout) goes to AFC_IFS (infinite
 #   spool or AFC pause); IFS autoinsert waits for the G-code mutex.
 #
+# One thing changes in AFC: a lane loaded while the print is paused leaves the
+# saved position to RESUME (_restore_pos).
+#
 # At every Klipper start this module also links the AFC modules next to
 # itself in klippy/extras (so a plugin update that adds a module needs no
 # reinstall) and writes mod_data/AFC/zmod_afc_full_active.cfg, which the
@@ -256,6 +259,10 @@ class ZmodAfcFull:
     def _connect(self):
         if not self.loaded:
             return
+        self.afc = self.printer.lookup_object('AFC', None)
+        if self.afc is not None:
+            self.afc_restore_pos = self.afc.restore_pos
+            self.afc.restore_pos = self._restore_pos
         self.sdcard = self.printer.lookup_object('virtual_sdcard', None)
         macro = self.printer.lookup_object('gcode_macro _A_CHANGE_FILAMENT', None)
         if macro is None:
@@ -289,6 +296,18 @@ class ZmodAfcFull:
     def get_status(self, eventtime):
         return {'mode': self.mode, 'reason': self.reason, 'loaded': self.loaded,
                 'restart_pending': self.changed, 'ifs_port': self.ifs_port}
+
+    def _restore_pos(self, move_z_first=True):
+        """AFC goes back to the print after every tool change, also after one made
+        while the print is paused. The nozzle would cross the print at its height
+        (z_hop is 0) and wait on it, and RESUME would have no position left and go
+        on in M82, almost without filament. Keep the position for RESUME, which AFC
+        restores once the print is no longer paused."""
+        if self.afc.function.is_paused():
+            if self.afc.current_state != 'Error':
+                self.afc.current_state = type(self.afc.current_state).IDLE
+            return
+        self.afc_restore_pos(move_z_first)
 
     # ---- the commands -------------------------------------------------------
 

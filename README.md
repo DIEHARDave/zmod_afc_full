@@ -190,6 +190,11 @@ While AFC is loaded, it changes Zmod at runtime:
   which runs the infinite spool or pauses with an AFC message. IFS autoinsert
   waits for the G-code lock, so it can't collide with a load.
 
+It also changes one thing in AFC. When you load a lane while the print is
+paused, the head stays where it is and AFC keeps the saved position for
+`RESUME`. Without this, AFC goes back to the print after the load: the hot
+nozzle waits on the part, and `RESUME` prints on almost without filament.
+
 ## Known limitations
 
 - Cutting filament mid-print can trigger Zmod's IFS jam pause instead of a

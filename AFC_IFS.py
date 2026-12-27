@@ -717,13 +717,14 @@ class ZmodBackend(IFSBackend):
         :param tool: Tool number
         :param slot: IFS slot
         """
-        _, fmap = self.read_map()
-        fmap = list(fmap or [])
+        _, saved = self.read_map()
+        fmap = list(saved or [])
         count = max(len(self.unit.slots_by_lane), 1)
+        # A print's map has only its own tools: Zmod refuses a tool past the end
         while len(fmap) <= tool:
             fmap.append((len(fmap) % count) + 1)
-        if fmap[tool] != slot:
-            fmap[tool] = slot
+        fmap[tool] = slot
+        if fmap != saved:
             self.atomic_write(self.file_config, json.dumps(fmap, indent=2))
         self.map_mtime, self.map_agreed = self.read_map()
 

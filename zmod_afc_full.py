@@ -89,6 +89,7 @@ class ZmodAfcFull:
             self.changed = self._write_active(self._active_text())
             return
         self._link_modules(config)
+        self._add_afc_lib()
         self.loaded = config.has_section('AFC')
         self.mode, self.reason = self._wanted_mode(config)
         self.changed = self._write_active(self._active_text())
@@ -161,6 +162,15 @@ class ZmodAfcFull:
             raise config.error("[%s]: can't link the AFC modules into %s:\n  %s\n"
                                "Remove the other AFC install first." % (
                                    self.name, self.extras_dir, "\n  ".join(problems)))
+
+    def _add_afc_lib(self):
+        """Newer AFC keeps part of its code in a Python package, lib/src/afc_lib,
+        which AFC's own installer puts into Klipper's Python with pip. It has no
+        dependencies, so it is enough to make the plugin's copy known here, before
+        AFC loads: nothing changes in Zmod's Python."""
+        lib = os.path.join(self.plugin_dir, 'AFC', 'lib', 'src')
+        if os.path.isfile(os.path.join(lib, 'afc_lib', '__init__.py')) and lib not in sys.path:
+            sys.path.insert(0, lib)
 
     def _wanted_mode(self, config):
         """'ifs', 'unit' or 'off' (with the reason)."""

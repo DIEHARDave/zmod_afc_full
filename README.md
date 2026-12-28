@@ -169,7 +169,9 @@ At every Klipper start, `zmod_afc_full.py`:
 
 - Links AFC's modules (`AFC/extras`, a copy of AFC-Klipper-Add-On at the
   commit in `AFC/AFC_COMMIT`), `AFC_IFS.py` and `AFC_FF.py` into
-  `klippy/extras`, next to its own link.
+  `klippy/extras`, next to its own link. Newer AFC versions keep part of their
+  code in a Python package, `afc_lib`. When the copy has one (`AFC/lib`), the
+  plugin makes it known to Klipper, with nothing to install in Zmod's Python.
 - Writes `mod_data/AFC/zmod_afc_full_active.cfg`, which the plugin's cfg
   includes. It holds the IFS config plus any Jacker lanes, the unit config, or
   nothing while the native screen is on. When that file changes, Klipper
